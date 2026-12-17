@@ -239,6 +239,18 @@ export function createDungeonFloors(): DungeonFloor[] {
         rewardAmount: 25,
       },
     ],
+    merchants: [
+      {
+        id: 'm1_potiron',
+        name: 'Maître Potiron',
+        gridX: 7,
+        gridZ: 1,
+        potionsLeft: 2,
+        maxPotions: 2,
+        potionPrice: 25,
+        healAmount: 2,
+      },
+    ],
     ...f1Decor,
   };
 
@@ -354,6 +366,18 @@ export function createDungeonFloors(): DungeonFloor[] {
         rewardAmount: 35,
       },
     ],
+    merchants: [
+      {
+        id: 'm2_rouage',
+        name: 'Apothicaire Rouage',
+        gridX: 7,
+        gridZ: 1,
+        potionsLeft: 2,
+        maxPotions: 2,
+        potionPrice: 30,
+        healAmount: 2,
+      },
+    ],
     ...f2Decor,
   };
 
@@ -452,6 +476,18 @@ export function createDungeonFloors(): DungeonFloor[] {
         preferredOp: 'multiplication',
         rewardType: 'heal',
         rewardAmount: 2,
+      },
+    ],
+    merchants: [
+      {
+        id: 'm3_yuzu',
+        name: 'Herboriste Yuzu',
+        gridX: 5,
+        gridZ: 5,
+        potionsLeft: 3,
+        maxPotions: 3,
+        potionPrice: 35,
+        healAmount: 2,
       },
     ],
     ...f3Decor,

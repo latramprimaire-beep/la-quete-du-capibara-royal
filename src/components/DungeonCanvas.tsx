@@ -10,10 +10,12 @@ import {
   buildGateModel,
   buildHeroModel,
   buildKeyModel,
+  buildMerchantModel,
   buildTrapModel,
   EnemyRig,
   FirstPersonRig,
   HeroRig,
+  MerchantRig,
   TrapRig,
 } from '../game/models';
 import {
@@ -28,10 +30,15 @@ export interface CanvasCallbacks {
   onPlayerYawChange: (yaw: number) => void;
   onStartEnemyEncounter: (enemyId: string) => void;
   onStartTrapEncounter: (trapId: string) => void;
+  onOpenMerchant: (merchantId: string) => void;
   onCollectKey: () => void;
   onOpenGate: () => void;
   onReachExit: () => void;
-  onNearPromptChange: (prompt: string | null, interactableTrapId: string | null) => void;
+  onNearPromptChange: (
+    prompt: string | null,
+    interactableTrapId: string | null,
+    interactableMerchantId: string | null,
+  ) => void;
   onRuneClicked: (choiceValue: number) => void;
 }
 
@@ -41,6 +48,7 @@ interface DungeonCanvasProps {
   floor: DungeonFloor;
   floorRevision: number;
   encounter: EncounterState | null;
+  activeMerchantId: string | null;
   stepTriggerRef: React.MutableRefObject<'forward' | 'backward' | null>;
   turnTriggerRef: React.MutableRefObject<'left' | 'right' | null>;
   interactTriggerRef: React.MutableRefObject<boolean>;
@@ -58,6 +66,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
   floor,
   floorRevision,
   encounter,
+  activeMerchantId,
   stepTriggerRef,
   turnTriggerRef,
   interactTriggerRef,
@@ -70,12 +79,14 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
   const heroGenderRef = useRef(heroGender);
   const floorRef = useRef(floor);
   const encounterRef = useRef(encounter);
+  const activeMerchantIdRef = useRef(activeMerchantId);
   const callbacksRef = useRef(callbacks);
 
   screenRef.current = screen;
   heroGenderRef.current = heroGender;
   floorRef.current = floor;
   encounterRef.current = encounter;
+  activeMerchantIdRef.current = activeMerchantId;
   callbacksRef.current = callbacks;
 
   const rebuildFloorFnRef = useRef<(() => void) | null>(null);
@@ -214,6 +225,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
 
     const enemyVisuals = new Map<string, { rig: EnemyRig; baseX: number; baseZ: number }>();
     const trapVisuals = new Map<string, { rig: TrapRig }>();
+    const merchantVisuals = new Map<string, { rig: MerchantRig }>();
     const torchFlames: THREE.Mesh[] = [];
     const wallGears: THREE.Mesh[] = [];
     let keyMesh: THREE.Group | null = null;
@@ -302,6 +314,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       clearGroup(worldGroup);
       enemyVisuals.clear();
       trapVisuals.clear();
+      merchantVisuals.clear();
       torchFlames.length = 0;
       wallGears.length = 0;
       keyMesh = null;
@@ -508,6 +521,30 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         trapVisuals.set(t.id, { rig });
       }
 
+      // Merchants
+      for (const m of fl.merchants) {
+        const mp = gridToWorld(m.gridX, m.gridZ);
+        const rig = buildMerchantModel(m.maxPotions);
+        rig.group.position.set(mp.x, 0, mp.z);
+        rig.group.userData.merchantId = m.id;
+        rig.group.add(makeContactShadow(0.9));
+        // Face whichever adjacent tile is an open corridor (+Z default rotation = 0)
+        if (fl.grid[m.gridZ + 1]?.[m.gridX] !== 'wall') {
+          rig.group.rotation.y = 0;
+        } else if (fl.grid[m.gridZ - 1]?.[m.gridX] !== 'wall') {
+          rig.group.rotation.y = Math.PI;
+        } else if (fl.grid[m.gridZ]?.[m.gridX + 1] !== 'wall') {
+          rig.group.rotation.y = Math.PI / 2;
+        } else if (fl.grid[m.gridZ]?.[m.gridX - 1] !== 'wall') {
+          rig.group.rotation.y = -Math.PI / 2;
+        }
+        rig.bottles.forEach((b, idx) => {
+          b.visible = idx < m.potionsLeft;
+        });
+        worldGroup.add(rig.group);
+        merchantVisuals.set(m.id, { rig });
+      }
+
       // Spawn player at start tile facing down the first open corridor
       const sp = gridToWorld(fl.startX, fl.startZ);
       playerGridX = fl.startX;
@@ -617,7 +654,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
     syncEncounterVisuals();
 
     const tryAttemptStep = (direction: 1 | -1) => {
-      if (screenRef.current !== 'playing' || encounterRef.current) return;
+      if (screenRef.current !== 'playing' || encounterRef.current || activeMerchantIdRef.current) return;
       if (stepAnimTimer > 0.05) return;
 
       const fl = floorRef.current;
@@ -663,6 +700,13 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         return;
       }
 
+      // Check merchant on destination tile -> open potion shop while standing 1 tile back
+      const merchantOnTile = fl.merchants.find((m) => m.gridX === nx && m.gridZ === nz);
+      if (merchantOnTile) {
+        callbacksRef.current.onOpenMerchant(merchantOnTile.id);
+        return;
+      }
+
       // Check unresolved trap/chest on destination tile -> trigger defusal/opening 1 tile back
       const trapOnTile = fl.traps.find((t) => !t.resolved && t.gridX === nx && t.gridZ === nz);
       if (trapOnTile) {
@@ -685,7 +729,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
     const keys: Record<string, boolean> = {};
     const onKeyDown = (e: KeyboardEvent) => {
       keys[e.code] = true;
-      if (screenRef.current === 'playing' && !encounterRef.current) {
+      if (screenRef.current === 'playing' && !encounterRef.current && !activeMerchantIdRef.current) {
         if (!e.repeat) {
           if (e.code === 'KeyQ' || e.code === 'KeyA' || e.code === 'ArrowLeft') {
             targetYaw += Math.PI / 2;
@@ -710,7 +754,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
 
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0) return; // Ignore right-click completely
-      if (screenRef.current !== 'playing' || encounterRef.current) return;
+      if (screenRef.current !== 'playing' || encounterRef.current || activeMerchantIdRef.current) return;
 
       const rect = renderer.domElement.getBoundingClientRect();
       _pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -720,10 +764,11 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       const clickableGroups: THREE.Object3D[] = [];
       enemyVisuals.forEach((v) => clickableGroups.push(v.rig.group));
       trapVisuals.forEach((v) => clickableGroups.push(v.rig.group));
+      merchantVisuals.forEach((v) => clickableGroups.push(v.rig.group));
       const hits = raycaster.intersectObjects(clickableGroups, true);
       if (hits.length > 0) {
         let obj: THREE.Object3D | null = hits[0].object;
-        while (obj && !obj.userData.enemyId && !obj.userData.trapId) {
+        while (obj && !obj.userData.enemyId && !obj.userData.trapId && !obj.userData.merchantId) {
           obj = obj.parent;
         }
         if (obj?.userData.enemyId) {
@@ -737,6 +782,12 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
           const tv = trapVisuals.get(tid);
           if (tv && heroPos.distanceTo(tv.rig.group.position) < TILE_SIZE * 1.6) {
             callbacksRef.current.onStartTrapEncounter(tid);
+          }
+        } else if (obj?.userData.merchantId) {
+          const mid = obj.userData.merchantId as string;
+          const mv = merchantVisuals.get(mid);
+          if (mv && heroPos.distanceTo(mv.rig.group.position) < TILE_SIZE * 1.6) {
+            callbacksRef.current.onOpenMerchant(mid);
           }
         }
       }
@@ -822,7 +873,8 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       } else {
         // 1. First-Person Tile-by-Tile Movement & Quarter-Turn Controls
         let isStepping = false;
-        if (currentScreen === 'playing' && !enc) {
+        const shopId = activeMerchantIdRef.current;
+        if (currentScreen === 'playing' && !enc && !shopId) {
           if (turnTriggerRef.current === 'left') {
             targetYaw += Math.PI / 2;
             turnTriggerRef.current = null;
@@ -863,6 +915,18 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
           while (diff < -Math.PI) diff += Math.PI * 2;
           cameraYaw += diff * Math.min(1, delta * 8);
           cameraPitch = THREE.MathUtils.damp(cameraPitch, 0.02, 8, delta);
+        } else if (shopId) {
+          const mv = merchantVisuals.get(shopId);
+          if (mv) {
+            const desiredYaw = Math.atan2(
+              heroPos.x - mv.rig.group.position.x,
+              heroPos.z - mv.rig.group.position.z,
+            );
+            let diff = desiredYaw - cameraYaw;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            cameraYaw += diff * Math.min(1, delta * 8);
+          }
         }
 
         heroPos.x = THREE.MathUtils.damp(heroPos.x, targetPosX, 18, delta);
@@ -984,10 +1048,29 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
           }
         }
 
-        // Traps, Chests & Gate adjacency prompt
+        // Merchants animation, bottle stock sync & adjacency prompt
         let nearPrompt: string | null = null;
         let interactableTrapId: string | null = null;
+        let interactableMerchantId: string | null = null;
 
+        for (const m of fl.merchants) {
+          const mv = merchantVisuals.get(m.id);
+          if (!mv) continue;
+          mv.rig.lantern.rotation.y = elapsed * 1.8;
+          mv.rig.bottles.forEach((b, idx) => {
+            b.visible = idx < m.potionsLeft;
+          });
+          const manhattan = Math.abs(playerGridX - m.gridX) + Math.abs(playerGridZ - m.gridZ);
+          if (manhattan <= 1) {
+            nearPrompt =
+              m.potionsLeft > 0
+                ? `${m.name} (${m.potionsLeft} potion${m.potionsLeft > 1 ? 's' : ''}) : avance ou appuie sur Espace`
+                : `${m.name} : toutes les potions ont été vendues`;
+            interactableMerchantId = m.id;
+          }
+        }
+
+        // Traps, Chests & Gate adjacency prompt
         for (const t of fl.traps) {
           const tv = trapVisuals.get(t.id);
           if (!tv) continue;
@@ -1060,14 +1143,22 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
 
         if (interactTriggerRef.current) {
           interactTriggerRef.current = false;
-          if (currentScreen === 'playing' && !enc && interactableTrapId) {
-            callbacksRef.current.onStartTrapEncounter(interactableTrapId);
+          if (currentScreen === 'playing' && !enc && !shopId) {
+            if (interactableTrapId) {
+              callbacksRef.current.onStartTrapEncounter(interactableTrapId);
+            } else if (interactableMerchantId) {
+              callbacksRef.current.onOpenMerchant(interactableMerchantId);
+            }
           }
         }
 
         if (nearPrompt !== lastNearPrompt) {
           lastNearPrompt = nearPrompt;
-          callbacksRef.current.onNearPromptChange(nearPrompt, interactableTrapId);
+          callbacksRef.current.onNearPromptChange(
+            nearPrompt,
+            interactableTrapId,
+            interactableMerchantId,
+          );
         }
 
         if (enc && runeClickTargets.length > 0) {

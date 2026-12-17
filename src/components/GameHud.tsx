@@ -11,11 +11,14 @@ import {
   Pause,
   Settings,
   Shield,
+  Sparkles,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import {
   DungeonFloor,
+  DungeonMerchant,
   EncounterState,
   PlayerHudState,
 } from '../game/types';
@@ -30,11 +33,15 @@ interface GameHudProps {
   exploredSet: Set<string>;
   minimapTick: number;
   encounter: EncounterState | null;
+  activeMerchant: DungeonMerchant | null;
   soundEnabled: boolean;
   nearTrapId: string | null;
+  nearMerchantId: string | null;
   stepTriggerRef: React.MutableRefObject<'forward' | 'backward' | null>;
   turnTriggerRef: React.MutableRefObject<'left' | 'right' | null>;
   onAnswer: (value: number) => void;
+  onBuyPotion: (merchantId: string) => void;
+  onCloseMerchant: () => void;
   onTriggerInteract: () => void;
   onToggleSound: () => void;
   onOpenParentMenu: () => void;
@@ -50,11 +57,15 @@ export const GameHud: React.FC<GameHudProps> = ({
   exploredSet,
   minimapTick,
   encounter,
+  activeMerchant,
   soundEnabled,
   nearTrapId,
+  nearMerchantId,
   stepTriggerRef,
   turnTriggerRef,
   onAnswer,
+  onBuyPotion,
+  onCloseMerchant,
   onTriggerInteract,
   onToggleSound,
   onOpenParentMenu,
@@ -150,9 +161,67 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       </div>
 
-      {/* Bottom Edge: D-Pad during exploration OR 4 lightweight 2D answer rectangles during encounter */}
+      {/* Bottom Edge: D-Pad during exploration OR Merchant Shop OR 4 lightweight 2D answer rectangles during encounter */}
       <div className="flex flex-col items-center gap-2">
-        {!encounter ? (
+        {activeMerchant ? (
+          <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-amber-400/40 bg-[#141824]/96 p-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-xs font-semibold text-purple-300">Échoppe du donjon</div>
+                <h3 className="font-display text-lg font-bold text-white">{activeMerchant.name}</h3>
+              </div>
+              <button
+                onClick={onCloseMerchant}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-300 hover:text-white"
+                aria-label="Fermer l'échoppe"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#1B2030] p-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-rose-500/20 text-rose-400">
+                  <Sparkles className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="text-sm font-bold text-white">
+                    Potion de Soin (+{activeMerchant.healAmount} cœurs)
+                  </div>
+                  <div className="mt-0.5 text-xs text-slate-300">
+                    Stock :{' '}
+                    <span className="font-semibold tabular-nums text-amber-300">
+                      {activeMerchant.potionsLeft}/{activeMerchant.maxPotions}
+                    </span>
+                    <span className="mx-1.5 text-slate-500">·</span>
+                    Prix :{' '}
+                    <span className="font-semibold tabular-nums text-amber-300">
+                      {activeMerchant.potionPrice} or
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={() => onBuyPotion(activeMerchant.id)}
+                disabled={
+                  activeMerchant.potionsLeft <= 0 ||
+                  hud.gold < activeMerchant.potionPrice ||
+                  hud.hp >= hud.maxHp
+                }
+                className="whitespace-nowrap rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
+              >
+                {activeMerchant.potionsLeft <= 0
+                  ? 'Épuisé'
+                  : hud.hp >= hud.maxHp
+                  ? 'Vie max'
+                  : hud.gold < activeMerchant.potionPrice
+                  ? "Pas assez d'or"
+                  : `Acheter (-${activeMerchant.potionPrice} or)`}
+              </button>
+            </div>
+          </div>
+        ) : !encounter ? (
           <div className="pointer-events-auto flex w-full max-w-3xl items-end justify-between gap-4">
             <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/15 bg-[#141824]/92 p-1.5 shadow-lg">
               <div />
@@ -199,12 +268,12 @@ export const GameHud: React.FC<GameHudProps> = ({
               {hud.nearPrompt && (
                 <div className="flex items-center gap-3 rounded-xl border border-amber-400/50 bg-[#141824]/95 px-4 py-2.5 text-sm font-medium text-amber-200 shadow-lg">
                   <span>{hud.nearPrompt}</span>
-                  {nearTrapId && (
+                  {(nearTrapId || nearMerchantId) && (
                     <button
                       onClick={onTriggerInteract}
                       className="whitespace-nowrap rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-400"
                     >
-                      Interagir
+                      {nearMerchantId ? 'Marchand' : 'Interagir'}
                     </button>
                   )}
                 </div>

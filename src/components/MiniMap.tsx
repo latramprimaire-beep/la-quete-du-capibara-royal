@@ -85,6 +85,22 @@ export const MiniMap: React.FC<MiniMapProps> = ({
       ctx.fillRect(cx - 2.5, cy - 2.5, 5, 5);
     }
 
+    // Merchants
+    for (const merchant of floor.merchants) {
+      if (!exploredSet.has(`${merchant.gridX},${merchant.gridZ}`)) continue;
+      const mx = (merchant.gridX + 0.5) * cell;
+      const mz = (merchant.gridZ + 0.5) * cell;
+      ctx.fillStyle = merchant.potionsLeft > 0 ? '#a855f7' : '#475569';
+      ctx.beginPath();
+      ctx.arc(mx, mz, cell * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+      if (merchant.potionsLeft > 0) {
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+    }
+
     // Enemies (with gold-rimmed boss marker when holding the key)
     for (const enemy of floor.enemies) {
       if (enemy.defeated || !exploredSet.has(`${enemy.gridX},${enemy.gridZ}`)) continue;

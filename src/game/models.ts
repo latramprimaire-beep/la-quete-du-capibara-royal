@@ -746,3 +746,101 @@ export function buildCapybaraRoyalModel(): THREE.Group {
 
   return group;
 }
+
+export interface MerchantRig {
+  group: THREE.Group;
+  bottles: THREE.Group[];
+  lantern: THREE.Mesh;
+}
+
+export function buildMerchantModel(maxPotions: number): MerchantRig {
+  const group = new THREE.Group();
+
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.88 });
+  const darkWoodMat = new THREE.MeshStandardMaterial({ color: 0x452b15, roughness: 0.9 });
+  const cloakMat = new THREE.MeshStandardMaterial({ color: 0x7e22ce, roughness: 0.72 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.35, metalness: 0.7 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xf5d0a9, roughness: 0.75 });
+  const potionMat = new THREE.MeshStandardMaterial({
+    color: 0xf43f5e,
+    emissive: 0xe11d48,
+    emissiveIntensity: 0.65,
+    roughness: 0.2,
+    metalness: 0.1,
+  });
+  const corkMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.7 });
+
+  // Wooden counter in front of merchant (+Z side)
+  const counterTop = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.12, 0.68), woodMat);
+  counterTop.position.set(0, 0.85, 0.38);
+  counterTop.castShadow = true;
+  counterTop.receiveShadow = true;
+
+  const counterBase = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.78, 0.56), darkWoodMat);
+  counterBase.position.set(0, 0.39, 0.38);
+  counterBase.castShadow = true;
+  counterBase.receiveShadow = true;
+
+  const trimBand = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.08, 0.58), trimMat);
+  trimBand.position.set(0, 0.74, 0.38);
+  group.add(counterTop, counterBase, trimBand);
+
+  // Merchant character standing behind counter
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.4, 0.95, 10), cloakMat);
+  torso.position.set(0, 0.92, -0.18);
+  torso.castShadow = true;
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 14), skinMat);
+  head.position.set(0, 1.56, -0.16);
+  head.castShadow = true;
+
+  // Friendly merchant hat
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.05, 14), cloakMat);
+  brim.position.set(0, 1.72, -0.16);
+  const hatCone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.38, 10), cloakMat);
+  hatCone.position.set(0, 1.92, -0.16);
+  hatCone.rotation.z = -0.12;
+
+  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.3 });
+  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), eyeMat);
+  eyeL.position.set(-0.08, 1.58, 0.03);
+  const eyeR = eyeL.clone();
+  eyeR.position.x = 0.08;
+
+  // Glowing lantern hanging beside counter
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.72, 6), darkWoodMat);
+  post.position.set(-0.62, 1.22, 0.48);
+  const lantern = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.11, 0),
+    new THREE.MeshStandardMaterial({
+      color: 0xfde047,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 1.0,
+      roughness: 0.25,
+    }),
+  );
+  lantern.position.set(-0.62, 1.55, 0.48);
+
+  group.add(torso, head, brim, hatCone, eyeL, eyeR, post, lantern);
+
+  // Potion bottles displayed on the counter
+  const bottles: THREE.Group[] = [];
+  const spacing = 0.34;
+  const startX = -((maxPotions - 1) * spacing) / 2;
+  for (let i = 0; i < maxPotions; i++) {
+    const bottle = new THREE.Group();
+    const flask = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 12), potionMat);
+    flask.position.y = 0.11;
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.09, 8), potionMat);
+    neck.position.y = 0.23;
+    const cork = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.05, 8), corkMat);
+    cork.position.y = 0.29;
+    bottle.add(flask, neck, cork);
+    bottle.position.set(startX + i * spacing, 0.91, 0.42);
+    group.add(bottle);
+    bottles.push(bottle);
+  }
+
+  return { group, bottles, lantern };
+}
+

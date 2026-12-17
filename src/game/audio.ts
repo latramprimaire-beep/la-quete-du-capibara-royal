@@ -111,6 +111,18 @@ class GameAudio {
     ];
     melody.forEach((m) => this.playTone(m.f, m.d, 'triangle', 0.16, m.t));
   }
+
+  public playPotionBuy(): void {
+    this.playTone(523.25, 0.1, 'sine', 0.13, 0);
+    this.playTone(659.25, 0.12, 'sine', 0.13, 0.08);
+    this.playTone(880, 0.22, 'triangle', 0.14, 0.16);
+  }
+
+  public playGameOver(): void {
+    this.playTone(330, 0.2, 'triangle', 0.14, 0, 290);
+    this.playTone(261.63, 0.22, 'triangle', 0.14, 0.18, 220);
+    this.playTone(196, 0.42, 'sine', 0.15, 0.36, 146);
+  }
 }
 
 export const gameAudio = new GameAudio();

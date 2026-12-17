@@ -1,5 +1,5 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Play, RotateCcw, Settings } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { HeartCrack, Play, RotateCcw, Settings } from 'lucide-react';
 import { CanvasCallbacks, DungeonCanvas } from './components/DungeonCanvas';
 import { GameHud } from './components/GameHud';
 import { ParentMenuModal } from './components/ParentMenuModal';
@@ -73,6 +73,8 @@ export default function App() {
   const [cluesFound, setCluesFound] = useState<string[]>([]);
   const [nearPrompt, setNearPrompt] = useState<string | null>(null);
   const [nearTrapId, setNearTrapId] = useState<string | null>(null);
+  const [nearMerchantId, setNearMerchantId] = useState<string | null>(null);
+  const [activeMerchantId, setActiveMerchantId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [encounter, setEncounter] = useState<EncounterState | null>(null);
   const [stats, setStats] = useState<SessionStats>(() => INITIAL_STATS());
@@ -85,6 +87,19 @@ export default function App() {
   const combatPulseRef = useRef<'none' | 'hit' | 'bounce'>('none');
 
   const currentFloor = floors[floorIndex];
+  const activeMerchant = useMemo(
+    () => currentFloor.merchants.find((m) => m.id === activeMerchantId) ?? null,
+    [currentFloor.merchants, activeMerchantId],
+  );
+
+  useEffect(() => {
+    if (!activeMerchantId) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') setActiveMerchantId(null);
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [activeMerchantId]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -118,8 +133,10 @@ export default function App() {
     setGold(0);
     setCluesFound([]);
     setEncounter(null);
+    setActiveMerchantId(null);
     setNearPrompt(null);
     setNearTrapId(null);
+    setNearMerchantId(null);
     setStats(INITIAL_STATS());
     sessionStartRef.current = Date.now();
     setScreen('playing');
@@ -338,8 +355,18 @@ export default function App() {
         if (shield > 0) {
           setShield((sh) => Math.max(0, sh - 1));
         } else {
-          // Never drop below 1 heart so the player is never blocked
-          setHp((h) => Math.max(1, h - 1));
+          const nextHp = Math.max(0, hp - 1);
+          setHp(nextHp);
+          if (nextHp === 0) {
+            gameAudio.playGameOver();
+            setEncounter(null);
+            setStats((s) => ({
+              ...s,
+              durationSec: Math.round((Date.now() - sessionStartRef.current) / 1000),
+            }));
+            setScreen('gameover');
+            return;
+          }
         }
 
         setEncounter({
@@ -360,7 +387,30 @@ export default function App() {
       showToast,
       cluesFound.length,
       shield,
+      hp,
     ],
+  );
+
+  const handleBuyPotion = useCallback(
+    (merchantId: string) => {
+      const merchant = currentFloor.merchants.find((m) => m.id === merchantId);
+      if (!merchant || merchant.potionsLeft <= 0) return;
+      if (gold < merchant.potionPrice) {
+        showToast("Tu n'as pas assez d'or !");
+        return;
+      }
+      if (hp >= maxHp) {
+        showToast('Tes cœurs sont déjà au maximum !');
+        return;
+      }
+      merchant.potionsLeft -= 1;
+      setGold((g) => g - merchant.potionPrice);
+      setHp((h) => Math.min(maxHp, h + merchant.healAmount));
+      gameAudio.playPotionBuy();
+      setMinimapTick((t) => t + 1);
+      showToast(`Potion achetée ! +${merchant.healAmount} cœurs récupérés.`);
+    },
+    [currentFloor.merchants, gold, hp, maxHp, showToast],
   );
 
   const canvasCallbacks = useMemo<CanvasCallbacks>(
@@ -399,6 +449,9 @@ export default function App() {
       },
       onStartEnemyEncounter: startEnemyEncounter,
       onStartTrapEncounter: startTrapEncounter,
+      onOpenMerchant: (merchantId) => {
+        setActiveMerchantId(merchantId);
+      },
       onCollectKey: () => {
         if (currentFloor.key && !currentFloor.key.collected) {
           currentFloor.key.collected = true;
@@ -425,6 +478,7 @@ export default function App() {
           const nextIdx = floorIndex + 1;
           setFloorIndex(nextIdx);
           setFloorRevision((r) => r + 1);
+          setActiveMerchantId(null);
           gameAudio.playKeyPickup();
           showToast(`Bienvenue à l'étage ${nextIdx + 1} · Vaincs son boss pour obtenir la clé !`);
         } else {
@@ -437,9 +491,10 @@ export default function App() {
           setScreen('victory');
         }
       },
-      onNearPromptChange: (prompt, trapId) => {
+      onNearPromptChange: (prompt, trapId, merchantId) => {
         setNearPrompt(prompt);
         setNearTrapId(trapId);
+        setNearMerchantId(merchantId);
       },
       onRuneClicked: (choiceValue) => {
         handleAnswer(choiceValue);
@@ -479,6 +534,7 @@ export default function App() {
         floor={currentFloor}
         floorRevision={floorRevision}
         encounter={encounter}
+        activeMerchantId={activeMerchantId}
         stepTriggerRef={stepTriggerRef}
         turnTriggerRef={turnTriggerRef}
         interactTriggerRef={interactTriggerRef}
@@ -513,11 +569,15 @@ export default function App() {
           exploredSet={exploredByFloor[floorIndex]}
           minimapTick={minimapTick}
           encounter={encounter}
+          activeMerchant={activeMerchant}
           soundEnabled={config.soundEnabled}
           nearTrapId={nearTrapId}
+          nearMerchantId={nearMerchantId}
           stepTriggerRef={stepTriggerRef}
           turnTriggerRef={turnTriggerRef}
           onAnswer={handleAnswer}
+          onBuyPotion={handleBuyPotion}
+          onCloseMerchant={() => setActiveMerchantId(null)}
           onTriggerInteract={() => {
             interactTriggerRef.current = true;
           }}
@@ -565,11 +625,69 @@ export default function App() {
               <button
                 onClick={() => {
                   setEncounter(null);
+                  setActiveMerchantId(null);
                   setScreen('title');
                 }}
                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-transparent px-5 py-2.5 text-xs font-medium text-slate-400 hover:text-white"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
+                Retour à l&apos;écran titre
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Game Over Overlay when 0 hearts left */}
+      {screen === 'gameover' && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-rose-500/35 bg-[#171B26] p-6 text-center shadow-2xl">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-rose-500/20 text-rose-400">
+              <HeartCrack className="h-7 w-7" />
+            </div>
+            <h2 className="font-display mt-3 text-2xl font-bold text-white">Plus aucun cœur !</h2>
+            <p className="mt-1.5 text-sm text-slate-300">
+              Tes forces t&apos;ont quitté à l&apos;étage {floorIndex + 1}. Pense à garder de l&apos;or pour
+              acheter des potions de soin auprès des marchands !
+            </p>
+
+            <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-white/10 bg-[#1E2332] p-3 text-xs">
+              <div>
+                <div className="text-slate-400">Ennemis</div>
+                <div className="mt-0.5 font-bold tabular-nums text-white">{stats.enemiesDefeated}</div>
+              </div>
+              <div>
+                <div className="text-slate-400">Bonnes rép.</div>
+                <div className="mt-0.5 font-bold tabular-nums text-emerald-300">
+                  {stats.firstTryCorrect}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-400">Or amassé</div>
+                <div className="mt-0.5 font-bold tabular-nums text-amber-300">{stats.goldCollected}</div>
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-col gap-2.5">
+              <button
+                onClick={startNewGame}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 px-5 py-3 text-sm font-bold text-slate-950 hover:bg-amber-400"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Recommencer la quête
+              </button>
+              <button
+                onClick={() => {
+                  setEncounter(null);
+                  setActiveMerchantId(null);
+                  setScreen('title');
+                }}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#1E2332] px-5 py-2.5 text-xs font-semibold text-slate-300 hover:border-white/30 hover:text-white"
+              >
                 Retour à l&apos;écran titre
               </button>
             </div>

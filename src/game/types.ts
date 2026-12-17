@@ -101,6 +101,17 @@ export interface DungeonKey {
   heldByBossId?: string;
 }
 
+export interface DungeonMerchant {
+  id: string;
+  name: string;
+  gridX: number;
+  gridZ: number;
+  potionsLeft: number;
+  maxPotions: number;
+  potionPrice: number;
+  healAmount: number;
+}
+
 export interface DungeonFloor {
   index: number; // 0, 1, 2
   theme: FloorTheme;
@@ -123,6 +134,7 @@ export interface DungeonFloor {
   key: DungeonKey | null;
   enemies: DungeonEnemy[];
   traps: DungeonTrap[];
+  merchants: DungeonMerchant[];
   torches: Array<{ gridX: number; gridZ: number }>;
   banners: Array<{ gridX: number; gridZ: number; dirX: number; dirZ: number }>;
 }
@@ -169,4 +181,4 @@ export interface SessionStats {
   durationSec: number;
 }
 
-export type GameScreen = 'title' | 'playing' | 'paused' | 'victory';
+export type GameScreen = 'title' | 'playing' | 'paused' | 'victory' | 'gameover';
