@@ -57,8 +57,13 @@ export const MiniMap: React.FC<MiniMapProps> = ({
       }
     }
 
-    // Key marker
-    if (floor.key && !floor.key.collected && exploredSet.has(`${floor.key.gridX},${floor.key.gridZ}`)) {
+    // Standalone key marker (if not held by a boss)
+    if (
+      floor.key &&
+      !floor.key.collected &&
+      !floor.key.heldByBossId &&
+      exploredSet.has(`${floor.key.gridX},${floor.key.gridZ}`)
+    ) {
       ctx.fillStyle = '#fde047';
       ctx.beginPath();
       ctx.arc(
@@ -80,19 +85,20 @@ export const MiniMap: React.FC<MiniMapProps> = ({
       ctx.fillRect(cx - 2.5, cy - 2.5, 5, 5);
     }
 
-    // Enemies
+    // Enemies (with gold-rimmed boss marker when holding the key)
     for (const enemy of floor.enemies) {
       if (enemy.defeated || !exploredSet.has(`${enemy.gridX},${enemy.gridZ}`)) continue;
-      ctx.fillStyle = enemy.kind === 'boss' ? '#f43f5e' : '#ef4444';
+      const ex = (enemy.gridX + 0.5) * cell;
+      const ez = (enemy.gridZ + 0.5) * cell;
+      ctx.fillStyle = enemy.kind === 'boss' ? '#e11d48' : '#ef4444';
       ctx.beginPath();
-      ctx.arc(
-        (enemy.gridX + 0.5) * cell,
-        (enemy.gridZ + 0.5) * cell,
-        enemy.kind === 'boss' ? cell * 0.34 : cell * 0.24,
-        0,
-        Math.PI * 2,
-      );
+      ctx.arc(ex, ez, enemy.kind === 'boss' ? cell * 0.36 : cell * 0.24, 0, Math.PI * 2);
       ctx.fill();
+      if (enemy.kind === 'boss') {
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
     }
 
     // Player directional arrow & view cone

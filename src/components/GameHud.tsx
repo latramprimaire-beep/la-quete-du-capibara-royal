@@ -19,7 +19,6 @@ import {
   EncounterState,
   PlayerHudState,
 } from '../game/types';
-import { VirtualInput } from './DungeonCanvas';
 import { MiniMap } from './MiniMap';
 
 interface GameHudProps {
@@ -33,7 +32,7 @@ interface GameHudProps {
   encounter: EncounterState | null;
   soundEnabled: boolean;
   nearTrapId: string | null;
-  virtualInputRef: React.MutableRefObject<VirtualInput>;
+  stepTriggerRef: React.MutableRefObject<'forward' | 'backward' | null>;
   turnTriggerRef: React.MutableRefObject<'left' | 'right' | null>;
   onAnswer: (value: number) => void;
   onTriggerInteract: () => void;
@@ -53,7 +52,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   encounter,
   soundEnabled,
   nearTrapId,
-  virtualInputRef,
+  stepTriggerRef,
   turnTriggerRef,
   onAnswer,
   onTriggerInteract,
@@ -61,9 +60,6 @@ export const GameHud: React.FC<GameHudProps> = ({
   onOpenParentMenu,
   onTogglePause,
 }) => {
-  const setDir = (dir: keyof VirtualInput, active: boolean) => {
-    virtualInputRef.current[dir] = active;
-  };
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4">
@@ -105,7 +101,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               }`}
             >
               <KeyRound className="h-4 w-4" />
-              <span>{hud.hasKey ? 'Clé trouvée' : 'Clé manquante'}</span>
+              <span>{hud.hasKey ? 'Clé obtenue' : 'Clé : sur le boss'}</span>
             </div>
           </div>
 
@@ -161,11 +157,11 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/15 bg-[#141824]/92 p-1.5 shadow-lg">
               <div />
               <button
-                onPointerDown={() => setDir('up', true)}
-                onPointerUp={() => setDir('up', false)}
-                onPointerLeave={() => setDir('up', false)}
+                onClick={() => {
+                  stepTriggerRef.current = 'forward';
+                }}
                 className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/5 text-slate-200 active:bg-amber-500 active:text-slate-950"
-                aria-label="Avancer"
+                aria-label="Avancer d'une case"
               >
                 <ArrowUp className="h-4 w-4" />
               </button>
@@ -180,11 +176,11 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <ArrowLeft className="h-4 w-4" />
               </button>
               <button
-                onPointerDown={() => setDir('down', true)}
-                onPointerUp={() => setDir('down', false)}
-                onPointerLeave={() => setDir('down', false)}
+                onClick={() => {
+                  stepTriggerRef.current = 'backward';
+                }}
                 className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/5 text-slate-200 active:bg-amber-500 active:text-slate-950"
-                aria-label="Reculer"
+                aria-label="Reculer d'une case"
               >
                 <ArrowDown className="h-4 w-4" />
               </button>
@@ -214,7 +210,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </div>
               )}
               <div className="rounded-xl border border-white/10 bg-[#141824]/90 px-4 py-2 text-xs text-slate-300">
-                Z/S ou ↑/↓ : avancer · Q/D ou ←/→ : quart de tour
+                Z/S ou ↑/↓ : avancer case par case · Q/D ou ←/→ : quart de tour
               </div>
             </div>
           </div>

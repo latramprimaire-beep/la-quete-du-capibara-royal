@@ -143,7 +143,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-slate-400">
-          <span>Z/S ou ↑/↓ : avancer · Q/D ou ←/→ : quart de tour</span>
+          <span>Z/S ou ↑/↓ : avancer case par case · Q/D ou ←/→ : quart de tour</span>
           <span>·</span>
           <span>Réponses : clic sur les rectangles</span>
         </div>

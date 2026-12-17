@@ -74,6 +74,7 @@ export interface DungeonEnemy {
   preferredOp?: OperationType;
   defeated: boolean;
   rewardGold: number;
+  dropsKey?: boolean;
 }
 
 export interface DungeonTrap {
@@ -97,6 +98,7 @@ export interface DungeonKey {
   gridZ: number;
   collected: boolean;
   colorHex: number;
+  heldByBossId?: string;
 }
 
 export interface DungeonFloor {

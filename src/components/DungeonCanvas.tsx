@@ -23,13 +23,6 @@ import {
 } from '../game/textures';
 import { DungeonFloor, EncounterState, GameScreen, HeroGender } from '../game/types';
 
-export interface VirtualInput {
-  up: boolean;
-  down: boolean;
-  left: boolean;
-  right: boolean;
-}
-
 export interface CanvasCallbacks {
   onPlayerMoveGrid: (gx: number, gz: number) => void;
   onPlayerYawChange: (yaw: number) => void;
@@ -48,7 +41,7 @@ interface DungeonCanvasProps {
   floor: DungeonFloor;
   floorRevision: number;
   encounter: EncounterState | null;
-  virtualInputRef: React.MutableRefObject<VirtualInput>;
+  stepTriggerRef: React.MutableRefObject<'forward' | 'backward' | null>;
   turnTriggerRef: React.MutableRefObject<'left' | 'right' | null>;
   interactTriggerRef: React.MutableRefObject<boolean>;
   combatPulseRef: React.MutableRefObject<'none' | 'hit' | 'bounce'>;
@@ -65,7 +58,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
   floor,
   floorRevision,
   encounter,
-  virtualInputRef,
+  stepTriggerRef,
   turnTriggerRef,
   interactTriggerRef,
   combatPulseRef,
@@ -191,19 +184,26 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       return m;
     };
 
-    // First-person state
+    // First-person tile-by-tile state
     const EYE_HEIGHT = 1.62;
     const heroPos = new THREE.Vector3();
+    let playerGridX = 1;
+    let playerGridZ = 1;
+    let targetPosX = 0;
+    let targetPosZ = 0;
     let cameraYaw = -Math.PI / 2;
     let targetYaw = -Math.PI / 2;
     let cameraPitch = -0.04;
     let lastReportedYaw = cameraYaw;
-    let lastGridX = -1;
-    let lastGridZ = -1;
-    let walkPhase = 0;
+    let stepAnimTimer = 0;
+    const STEP_DURATION = 0.2;
+    let holdRepeatTimer = 0;
+    let bumpTimer = 0;
+    let bumpDirX = 0;
+    let bumpDirZ = 0;
     let slashTimer = 0;
     let bounceTimer = 0;
-    let footstepTimer = 0;
+    let pendingExitFloor = -1;
 
     // First-person weapon/shield rig attached to camera + Title diorama hero
     let fpRig: FirstPersonRig | null = null;
@@ -465,8 +465,8 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         worldGroup.add(banner);
       });
 
-      // Key
-      if (fl.key && !fl.key.collected) {
+      // Key (only spawn on floor if not held by a boss)
+      if (fl.key && !fl.key.collected && !fl.key.heldByBossId) {
         const kp = gridToWorld(fl.key.gridX, fl.key.gridZ);
         keyMesh = buildKeyModel(fl.key.colorHex);
         keyMesh.position.set(kp.x, 0.2, kp.z);
@@ -481,6 +481,13 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         const rig = buildEnemyModel(e.kind);
         rig.group.position.set(ep.x, 0, ep.z);
         rig.group.add(makeContactShadow(e.kind === 'boss' ? 1.15 : 0.7));
+        if (e.dropsKey && fl.key && !fl.key.collected) {
+          const bossKeyEmblem = buildKeyModel(fl.key.colorHex);
+          bossKeyEmblem.scale.setScalar(0.55);
+          bossKeyEmblem.position.set(0, 2.75, 0);
+          bossKeyEmblem.userData.isBossKeyEmblem = true;
+          rig.group.add(bossKeyEmblem);
+        }
         rig.group.userData.enemyId = e.id;
         worldGroup.add(rig.group);
         enemyVisuals.set(e.id, { rig, baseX: ep.x, baseZ: ep.z });
@@ -503,7 +510,15 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
 
       // Spawn player at start tile facing down the first open corridor
       const sp = gridToWorld(fl.startX, fl.startZ);
+      playerGridX = fl.startX;
+      playerGridZ = fl.startZ;
+      targetPosX = sp.x;
+      targetPosZ = sp.z;
       heroPos.set(sp.x, 0, sp.z);
+      stepAnimTimer = 0;
+      bumpTimer = 0;
+      holdRepeatTimer = 0;
+      pendingExitFloor = -1;
       if (fl.grid[fl.startZ][fl.startX + 1] !== 'wall') {
         targetYaw = -Math.PI / 2; // Look +X
       } else if (fl.grid[fl.startZ + 1]?.[fl.startX] !== 'wall') {
@@ -516,8 +531,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       cameraYaw = targetYaw;
       cameraPitch = -0.04;
       lastReportedYaw = cameraYaw;
-      lastGridX = fl.startX;
-      lastGridZ = fl.startZ;
       callbacksRef.current.onPlayerMoveGrid(fl.startX, fl.startZ);
       callbacksRef.current.onPlayerYawChange(cameraYaw);
     };
@@ -603,15 +616,88 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
     buildFloorScene();
     syncEncounterVisuals();
 
-    // Keyboard quarter-turn & movement + left-click on nearby chest/enemy (no mouse look/drag!)
+    const tryAttemptStep = (direction: 1 | -1) => {
+      if (screenRef.current !== 'playing' || encounterRef.current) return;
+      if (stepAnimTimer > 0.05) return;
+
+      const fl = floorRef.current;
+      const forwardX = Math.round(-Math.sin(targetYaw));
+      const forwardZ = Math.round(-Math.cos(targetYaw));
+      const stepDx = forwardX * direction;
+      const stepDz = forwardZ * direction;
+      const nx = playerGridX + stepDx;
+      const nz = playerGridZ + stepDz;
+
+      if (nz < 0 || nz >= fl.height || nx < 0 || nx >= fl.width) {
+        bumpTimer = 0.14;
+        bumpDirX = stepDx;
+        bumpDirZ = stepDz;
+        return;
+      }
+
+      const tile = fl.grid[nz][nx];
+      if (tile === 'wall') {
+        bumpTimer = 0.14;
+        bumpDirX = stepDx;
+        bumpDirZ = stepDz;
+        return;
+      }
+
+      if (tile === 'gate' && !fl.gateOpen) {
+        if (fl.key?.collected) {
+          const gw = gridToWorld(fl.gateX, fl.gateZ);
+          callbacksRef.current.onOpenGate();
+          spawnBurst(new THREE.Vector3(gw.x, 1.0, gw.z), 16);
+        } else {
+          bumpTimer = 0.14;
+          bumpDirX = stepDx;
+          bumpDirZ = stepDz;
+        }
+        return;
+      }
+
+      // Check undefeated enemy on destination tile -> start combat immediately while standing 1 tile back
+      const enemyOnTile = fl.enemies.find((e) => !e.defeated && e.gridX === nx && e.gridZ === nz);
+      if (enemyOnTile) {
+        callbacksRef.current.onStartEnemyEncounter(enemyOnTile.id);
+        return;
+      }
+
+      // Check unresolved trap/chest on destination tile -> trigger defusal/opening 1 tile back
+      const trapOnTile = fl.traps.find((t) => !t.resolved && t.gridX === nx && t.gridZ === nz);
+      if (trapOnTile) {
+        callbacksRef.current.onStartTrapEncounter(trapOnTile.id);
+        return;
+      }
+
+      // Valid discrete tile move!
+      playerGridX = nx;
+      playerGridZ = nz;
+      const nextWorld = gridToWorld(nx, nz);
+      targetPosX = nextWorld.x;
+      targetPosZ = nextWorld.z;
+      stepAnimTimer = STEP_DURATION;
+      gameAudio.playFootstep();
+      callbacksRef.current.onPlayerMoveGrid(nx, nz);
+    };
+
+    // Keyboard quarter-turn & discrete tile-by-tile movement + left-click on nearby chest/enemy (no mouse look/drag!)
     const keys: Record<string, boolean> = {};
     const onKeyDown = (e: KeyboardEvent) => {
       keys[e.code] = true;
-      if (!e.repeat && screenRef.current === 'playing' && !encounterRef.current) {
-        if (e.code === 'KeyQ' || e.code === 'KeyA' || e.code === 'ArrowLeft') {
-          targetYaw += Math.PI / 2;
-        } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
-          targetYaw -= Math.PI / 2;
+      if (screenRef.current === 'playing' && !encounterRef.current) {
+        if (!e.repeat) {
+          if (e.code === 'KeyQ' || e.code === 'KeyA' || e.code === 'ArrowLeft') {
+            targetYaw += Math.PI / 2;
+          } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
+            targetYaw -= Math.PI / 2;
+          } else if (e.code === 'KeyW' || e.code === 'KeyZ' || e.code === 'ArrowUp') {
+            holdRepeatTimer = 0.28;
+            tryAttemptStep(1);
+          } else if (e.code === 'KeyS' || e.code === 'ArrowDown') {
+            holdRepeatTimer = 0.28;
+            tryAttemptStep(-1);
+          }
         }
       }
       if (e.code === 'Space' || e.code === 'KeyE') {
@@ -643,13 +729,13 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         if (obj?.userData.enemyId) {
           const eid = obj.userData.enemyId as string;
           const ev = enemyVisuals.get(eid);
-          if (ev && heroPos.distanceTo(ev.rig.group.position) < 6.5) {
+          if (ev && heroPos.distanceTo(ev.rig.group.position) < TILE_SIZE * 1.6) {
             callbacksRef.current.onStartEnemyEncounter(eid);
           }
         } else if (obj?.userData.trapId) {
           const tid = obj.userData.trapId as string;
           const tv = trapVisuals.get(tid);
-          if (tv && heroPos.distanceTo(tv.rig.group.position) < 6.0) {
+          if (tv && heroPos.distanceTo(tv.rig.group.position) < TILE_SIZE * 1.6) {
             callbacksRef.current.onStartTrapEncounter(tid);
           }
         }
@@ -673,24 +759,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', onResize);
-
-    const isBlockedAt = (wx: number, wz: number, fl: DungeonFloor): boolean => {
-      const radius = 0.48;
-      const offsets = [
-        [-radius, -radius],
-        [radius, -radius],
-        [-radius, radius],
-        [radius, radius],
-      ];
-      for (const [ox, oz] of offsets) {
-        const { gx, gz } = worldToGrid(wx + ox, wz + oz);
-        if (gz < 0 || gz >= fl.height || gx < 0 || gx >= fl.width) return true;
-        const tile = fl.grid[gz][gx];
-        if (tile === 'wall') return true;
-        if (tile === 'gate' && !fl.gateOpen) return true;
-      }
-      return false;
-    };
 
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
@@ -752,12 +820,9 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         camera.lookAt(0, 1.0, 0);
         heroTorchLight.position.set(0, 3.5, 2.5);
       } else {
-        // 1. First-Person Movement & Quarter-Turn Controls
-        let moving = false;
+        // 1. First-Person Tile-by-Tile Movement & Quarter-Turn Controls
+        let isStepping = false;
         if (currentScreen === 'playing' && !enc) {
-          const vi = virtualInputRef.current;
-          const moveSpeed = 5.6;
-
           if (turnTriggerRef.current === 'left') {
             targetYaw += Math.PI / 2;
             turnTriggerRef.current = null;
@@ -766,28 +831,27 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
             turnTriggerRef.current = null;
           }
 
-          cameraYaw = THREE.MathUtils.damp(cameraYaw, targetYaw, 14, delta);
-
-          let forwardInput = 0;
-          if (keys['KeyW'] || keys['KeyZ'] || keys['ArrowUp'] || vi.up) forwardInput += 1;
-          if (keys['KeyS'] || keys['ArrowDown'] || vi.down) forwardInput -= 1;
-
-          if (forwardInput !== 0) {
-            const forwardX = -Math.sin(targetYaw);
-            const forwardZ = -Math.cos(targetYaw);
-            const stepX = forwardX * forwardInput * moveSpeed * delta;
-            const stepZ = forwardZ * forwardInput * moveSpeed * delta;
-
-            if (!isBlockedAt(heroPos.x + stepX, heroPos.z, fl)) heroPos.x += stepX;
-            if (!isBlockedAt(heroPos.x, heroPos.z + stepZ, fl)) heroPos.z += stepZ;
-            moving = true;
-
-            footstepTimer -= delta;
-            if (footstepTimer <= 0) {
-              gameAudio.playFootstep();
-              footstepTimer = 0.3;
-            }
+          if (stepTriggerRef.current === 'forward') {
+            tryAttemptStep(1);
+            stepTriggerRef.current = null;
+          } else if (stepTriggerRef.current === 'backward') {
+            tryAttemptStep(-1);
+            stepTriggerRef.current = null;
           }
+
+          const holdingForward = keys['KeyW'] || keys['KeyZ'] || keys['ArrowUp'];
+          const holdingBackward = keys['KeyS'] || keys['ArrowDown'];
+          if (holdingForward || holdingBackward) {
+            holdRepeatTimer -= delta;
+            if (holdRepeatTimer <= 0) {
+              tryAttemptStep(holdingForward ? 1 : -1);
+              holdRepeatTimer = 0.24;
+            }
+          } else {
+            holdRepeatTimer = 0;
+          }
+
+          cameraYaw = THREE.MathUtils.damp(cameraYaw, targetYaw, 15, delta);
         } else if (enc && encounterTargetPos) {
           // Smoothly orient first-person camera toward the enemy or trap during encounter
           const desiredYaw = Math.atan2(
@@ -801,28 +865,33 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
           cameraPitch = THREE.MathUtils.damp(cameraPitch, 0.02, 8, delta);
         }
 
-        // Report grid cell & yaw changes for fog of war + minimap arrow
-        const { gx, gz } = worldToGrid(heroPos.x, heroPos.z);
-        if (gx !== lastGridX || gz !== lastGridZ) {
-          lastGridX = gx;
-          lastGridZ = gz;
-          callbacksRef.current.onPlayerMoveGrid(gx, gz);
+        heroPos.x = THREE.MathUtils.damp(heroPos.x, targetPosX, 18, delta);
+        heroPos.z = THREE.MathUtils.damp(heroPos.z, targetPosZ, 18, delta);
+
+        let bumpX = 0;
+        let bumpZ = 0;
+        if (bumpTimer > 0) {
+          bumpTimer = Math.max(0, bumpTimer - delta);
+          const b = Math.sin((bumpTimer / 0.14) * Math.PI) * 0.16;
+          bumpX = bumpDirX * b;
+          bumpZ = bumpDirZ * b;
         }
+
+        if (stepAnimTimer > 0) {
+          stepAnimTimer = Math.max(0, stepAnimTimer - delta);
+          isStepping = true;
+        }
+
         if (Math.abs(cameraYaw - lastReportedYaw) > 0.08) {
           lastReportedYaw = cameraYaw;
           callbacksRef.current.onPlayerYawChange(cameraYaw);
         }
 
         // Camera head-bob & first-person arms animation
-        let headBobY = 0;
-        if (moving) {
-          walkPhase += delta * 10;
-          headBobY = Math.sin(walkPhase * 2) * 0.038;
-        } else {
-          walkPhase = 0;
-        }
+        const stepProgress = stepAnimTimer > 0 ? 1 - stepAnimTimer / STEP_DURATION : 0;
+        const headBobY = isStepping ? Math.sin(stepProgress * Math.PI) * 0.065 : 0;
 
-        camera.position.set(heroPos.x, EYE_HEIGHT + headBobY, heroPos.z);
+        camera.position.set(heroPos.x + bumpX, EYE_HEIGHT + headBobY, heroPos.z + bumpZ);
         _euler.set(cameraPitch, cameraYaw, 0, 'YXZ');
         camera.quaternion.setFromEuler(_euler);
 
@@ -838,8 +907,12 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
             fpRig.shieldPivot.position.set(-0.42 + p * 0.24, -0.34 + p * 0.16, -0.54);
             fpRig.shieldPivot.rotation.y = 0.45 - p * 0.35;
           } else {
-            const swayX = moving ? Math.sin(walkPhase) * 0.025 : Math.sin(elapsed * 1.5) * 0.005;
-            const swayY = moving ? Math.abs(Math.cos(walkPhase)) * 0.02 : Math.cos(elapsed * 1.8) * 0.006;
+            const swayX = isStepping
+              ? Math.sin(stepProgress * Math.PI) * 0.025
+              : Math.sin(elapsed * 1.5) * 0.005;
+            const swayY = isStepping
+              ? Math.sin(stepProgress * Math.PI) * 0.025
+              : Math.cos(elapsed * 1.8) * 0.006;
             fpRig.swordPivot.position.set(0.42 + swayX, -0.32 - swayY, -0.58);
             fpRig.swordPivot.rotation.set(-0.22, -0.18, 0.12);
             fpRig.shieldPivot.position.set(-0.42 - swayX * 0.7, -0.34 - swayY * 0.7, -0.54);
@@ -865,14 +938,14 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
           capybaraGroup.rotation.y = Math.sin(elapsed * 0.9) * 0.15;
         }
 
-        // Key pickup
+        // Key pickup (fallback for standalone floor keys if any)
         if (keyMesh && fl.key) {
           if (fl.key.collected) {
             keyMesh.visible = false;
           } else {
             keyMesh.rotation.y = elapsed * 2.0;
             keyMesh.position.y = 0.2 + Math.sin(elapsed * 3.0) * 0.15;
-            if (Math.hypot(heroPos.x - keyMesh.position.x, heroPos.z - keyMesh.position.z) < 1.45) {
+            if (playerGridX === fl.key.gridX && playerGridZ === fl.key.gridZ) {
               callbacksRef.current.onCollectKey();
               spawnBurst(keyMesh.position, 14);
             }
@@ -885,7 +958,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
           gateModel.bars.position.y = THREE.MathUtils.damp(gateModel.bars.position.y, targetY, 6, delta);
         }
 
-        // Enemies patrol & proximity trigger
+        // Enemies animation (stationary on grid tile)
         for (const e of fl.enemies) {
           const ev = enemyVisuals.get(e.id);
           if (!ev) continue;
@@ -896,30 +969,22 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
             }
             continue;
           }
-          if (!enc && e.patrolAxis !== 'none') {
-            const offset = Math.sin(elapsed * 1.4 + e.gridX) * (e.patrolRange * TILE_SIZE * 0.45);
-            if (e.patrolAxis === 'x') {
-              ev.rig.group.position.x = ev.baseX + offset;
-            } else {
-              ev.rig.group.position.z = ev.baseZ + offset;
-            }
-          }
           ev.rig.shieldRing.rotation.z = elapsed * 1.5;
           ev.rig.body.position.y = Math.sin(elapsed * 3 + e.gridZ) * 0.07;
 
-          const dist = Math.hypot(
-            heroPos.x - ev.rig.group.position.x,
-            heroPos.z - ev.rig.group.position.z,
-          );
-          if (dist < 5.0) {
-            ev.rig.group.lookAt(heroPos.x, 0, heroPos.z);
+          const keyEmblem = ev.rig.group.children.find((c) => c.userData.isBossKeyEmblem);
+          if (keyEmblem) {
+            keyEmblem.rotation.y = elapsed * 2.2;
+            keyEmblem.position.y = 2.75 + Math.sin(elapsed * 3.0) * 0.12;
           }
-          if (currentScreen === 'playing' && !enc && dist < 1.9) {
-            callbacksRef.current.onStartEnemyEncounter(e.id);
+
+          const manhattan = Math.abs(playerGridX - e.gridX) + Math.abs(playerGridZ - e.gridZ);
+          if (manhattan <= 2) {
+            ev.rig.group.lookAt(heroPos.x, 0, heroPos.z);
           }
         }
 
-        // Traps & Chests proximity prompt
+        // Traps, Chests & Gate adjacency prompt
         let nearPrompt: string | null = null;
         let interactableTrapId: string | null = null;
 
@@ -936,35 +1001,60 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
             continue;
           }
           tv.rig.pedestalOrb.rotation.y = elapsed * 2.2;
-          const dist = Math.hypot(
-            heroPos.x - tv.rig.group.position.x,
-            heroPos.z - tv.rig.group.position.z,
-          );
-          if (dist < 2.35) {
+          const manhattan = Math.abs(playerGridX - t.gridX) + Math.abs(playerGridZ - t.gridZ);
+          if (manhattan <= 1) {
             nearPrompt =
               t.kind === 'coffre'
-                ? 'Coffre verrouillé : appuie sur Espace pour ouvrir'
-                : `${t.name} : appuie sur Espace pour désamorcer`;
+                ? 'Coffre verrouillé : avance vers lui ou appuie sur Espace'
+                : `${t.name} : avance vers le piège ou appuie sur Espace`;
             interactableTrapId = t.id;
           }
         }
 
-        // Gate check
-        const gateWorld = gridToWorld(fl.gateX, fl.gateZ);
-        const distGate = Math.hypot(heroPos.x - gateWorld.x, heroPos.z - gateWorld.z);
-        if (!fl.gateOpen && distGate < 2.8) {
-          if (fl.key?.collected) {
-            callbacksRef.current.onOpenGate();
-            spawnBurst(new THREE.Vector3(gateWorld.x, 1.0, gateWorld.z), 16);
-          } else {
-            nearPrompt = `Herse verrouillée — Trouve d'abord : ${fl.key?.name ?? 'la clé'}`;
+        // Adjacent enemy prompt
+        if (!nearPrompt) {
+          for (const e of fl.enemies) {
+            if (e.defeated) continue;
+            const manhattan = Math.abs(playerGridX - e.gridX) + Math.abs(playerGridZ - e.gridZ);
+            if (manhattan === 1) {
+              nearPrompt =
+                e.kind === 'boss'
+                  ? `Boss ${e.name} : avance vers lui ou clique dessus pour combattre !`
+                  : `${e.name} bloque la case : avance vers lui ou clique dessus !`;
+              break;
+            }
           }
         }
 
-        // Exit check
-        const exitWorld = gridToWorld(fl.exitX, fl.exitZ);
-        const distExit = Math.hypot(heroPos.x - exitWorld.x, heroPos.z - exitWorld.z);
-        if (currentScreen === 'playing' && !enc && distExit < 1.85) {
+        // Gate adjacency check
+        const gateDistGrid = Math.abs(playerGridX - fl.gateX) + Math.abs(playerGridZ - fl.gateZ);
+        if (!fl.gateOpen && gateDistGrid <= 1) {
+          if (fl.key?.collected) {
+            const gateWorld = gridToWorld(fl.gateX, fl.gateZ);
+            callbacksRef.current.onOpenGate();
+            spawnBurst(new THREE.Vector3(gateWorld.x, 1.0, gateWorld.z), 16);
+          } else {
+            const boss = fl.enemies.find((e) => e.dropsKey && !e.defeated);
+            nearPrompt = boss
+              ? `Herse verrouillée — Vaincs ${boss.name} pour obtenir la clé !`
+              : `Herse verrouillée — Obtiens d'abord : ${fl.key?.name ?? 'la clé'}`;
+          }
+        }
+
+        // Exit tile arrival check (only allowed once boss is defeated and key obtained)
+        const bossStillAlive = fl.enemies.some((e) => e.dropsKey && !e.defeated);
+        const keyReady = !fl.key || fl.key.collected;
+        if (
+          currentScreen === 'playing' &&
+          !enc &&
+          !bossStillAlive &&
+          keyReady &&
+          playerGridX === fl.exitX &&
+          playerGridZ === fl.exitZ &&
+          stepAnimTimer <= 0.03 &&
+          pendingExitFloor !== fl.index
+        ) {
+          pendingExitFloor = fl.index;
           callbacksRef.current.onReachExit();
         }
 

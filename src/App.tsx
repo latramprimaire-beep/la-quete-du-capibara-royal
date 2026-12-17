@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Play, RotateCcw, Settings } from 'lucide-react';
-import { CanvasCallbacks, DungeonCanvas, VirtualInput } from './components/DungeonCanvas';
+import { CanvasCallbacks, DungeonCanvas } from './components/DungeonCanvas';
 import { GameHud } from './components/GameHud';
 import { ParentMenuModal } from './components/ParentMenuModal';
 import { TitleScreen } from './components/TitleScreen';
@@ -79,12 +79,7 @@ export default function App() {
   const sessionStartRef = useRef<number>(Date.now());
 
   // Refs passed into 3D loop
-  const virtualInputRef = useRef<VirtualInput>({
-    up: false,
-    down: false,
-    left: false,
-    right: false,
-  });
+  const stepTriggerRef = useRef<'forward' | 'backward' | null>(null);
   const turnTriggerRef = useRef<'left' | 'right' | null>(null);
   const interactTriggerRef = useRef(false);
   const combatPulseRef = useRef<'none' | 'hit' | 'bounce'>('none');
@@ -129,7 +124,7 @@ export default function App() {
     sessionStartRef.current = Date.now();
     setScreen('playing');
     gameAudio.playHeroVoice(heroGender);
-    showToast('Étage 1 : Trouve la clé et libère le passage !');
+    showToast('Étage 1 : Vaincs le boss pour obtenir la clé !');
   }, [heroGender, showToast]);
 
   const pickBossOperation = useCallback(
@@ -160,7 +155,9 @@ export default function App() {
         title: enemy.name,
         subtitle:
           enemy.kind === 'boss'
-            ? 'Épreuve finale des 3 opérations'
+            ? enemy.dropsKey
+              ? "Boss de l'étage · Détient la clé"
+              : 'Épreuve finale des 3 opérations'
             : 'Brise son bouclier mathématique !',
         kind: enemy.kind,
         stepsTotal: enemy.maxShields,
@@ -251,15 +248,23 @@ export default function App() {
             enemy.shieldsLeft = Math.max(0, enemy.maxShields - nextStepsDone);
             if (nextStepsDone >= encounter.stepsTotal) {
               enemy.defeated = true;
-              gameAudio.playEnemyDefeat();
               setGold((g) => g + enemy.rewardGold);
               setStats((s) => ({
                 ...s,
                 enemiesDefeated: s.enemiesDefeated + 1,
                 goldCollected: s.goldCollected + enemy.rewardGold,
               }));
+              if (enemy.dropsKey && currentFloor.key && !currentFloor.key.collected) {
+                currentFloor.key.collected = true;
+                gameAudio.playKeyPickup();
+                showToast(
+                  `${enemy.name} vaincu ! Tu obtiens : ${currentFloor.key.name} (+${enemy.rewardGold} or) !`,
+                );
+              } else {
+                gameAudio.playEnemyDefeat();
+                showToast(`${enemy.name} vaincu ! +${enemy.rewardGold} pièces d'or.`);
+              }
               setMinimapTick((t) => t + 1);
-              showToast(`${enemy.name} vaincu ! +${enemy.rewardGold} pièces d'or.`);
               setEncounter(null);
               return;
             }
@@ -411,12 +416,17 @@ export default function App() {
         }
       },
       onReachExit: () => {
+        const bossAlive = currentFloor.enemies.some((e) => e.dropsKey && !e.defeated);
+        if (bossAlive || (currentFloor.key && !currentFloor.key.collected)) {
+          showToast("Tu dois d'abord vaincre le boss de l'étage pour obtenir la clé !");
+          return;
+        }
         if (floorIndex < floors.length - 1) {
           const nextIdx = floorIndex + 1;
           setFloorIndex(nextIdx);
           setFloorRevision((r) => r + 1);
           gameAudio.playKeyPickup();
-          showToast(`Bienvenue à l'étage ${nextIdx + 1} !`);
+          showToast(`Bienvenue à l'étage ${nextIdx + 1} · Vaincs son boss pour obtenir la clé !`);
         } else {
           // Floor 3 Sanctuary reached -> Rescue the Capybara Royal!
           gameAudio.playVictoryFanfare();
@@ -469,7 +479,7 @@ export default function App() {
         floor={currentFloor}
         floorRevision={floorRevision}
         encounter={encounter}
-        virtualInputRef={virtualInputRef}
+        stepTriggerRef={stepTriggerRef}
         turnTriggerRef={turnTriggerRef}
         interactTriggerRef={interactTriggerRef}
         combatPulseRef={combatPulseRef}
@@ -505,7 +515,7 @@ export default function App() {
           encounter={encounter}
           soundEnabled={config.soundEnabled}
           nearTrapId={nearTrapId}
-          virtualInputRef={virtualInputRef}
+          stepTriggerRef={stepTriggerRef}
           turnTriggerRef={turnTriggerRef}
           onAnswer={handleAnswer}
           onTriggerInteract={() => {
