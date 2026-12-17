@@ -276,7 +276,15 @@ function buildHint(op: OperationType, a: number, b: number, answer: number): {
   };
 }
 
-function generateChoices(op: OperationType, a: number, b: number, answer: number): number[] {
+let lastCorrectChoiceIndex: number | null = null;
+
+function generateChoices(
+  op: OperationType,
+  a: number,
+  b: number,
+  answer: number,
+  avoidIndex: number | null = lastCorrectChoiceIndex,
+): number[] {
   const candidates = new Set<number>([answer]);
 
   const plausibleOffsets =
@@ -301,7 +309,23 @@ function generateChoices(op: OperationType, a: number, b: number, answer: number
     fallback = fallback > 0 ? -fallback : -fallback + 1;
   }
 
-  return Array.from(candidates).sort((x, y) => x - y);
+  // Fisher-Yates shuffle
+  const arr = Array.from(candidates);
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+
+  // Guarantee the correct answer is never at the same index twice in a row
+  const currentIdx = arr.indexOf(answer);
+  if (avoidIndex !== null && currentIdx === avoidIndex) {
+    const otherIndices = [0, 1, 2, 3].filter((idx) => idx !== avoidIndex);
+    const swapIdx = otherIndices[Math.floor(Math.random() * otherIndices.length)];
+    [arr[currentIdx], arr[swapIdx]] = [arr[swapIdx], arr[currentIdx]];
+  }
+
+  lastCorrectChoiceIndex = arr.indexOf(answer);
+  return arr;
 }
 
 export function generateQuestion(
