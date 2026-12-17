@@ -1,0 +1,6 @@
+{
+  "name": "La Quête du Capybara Royal",
+  "description": "Jeu d'action-aventure éducatif en 3D pour maîtriser les tables d'addition, de soustraction et de multiplication en sauvant le Capybara Royal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
